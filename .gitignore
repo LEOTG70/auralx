@@ -1,0 +1,40 @@
+# ── dependencies & builds ────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+.open-next/
+*.tsbuildinfo
+next-env.d.ts
+
+# ── secrets — never commit these ────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.jks
+*.keystore
+local.properties
+
+# ── android ─────────────────────────────────────────────────────────────
+android/.gradle/
+android/build/
+android/app/build/
+android/app/release/
+android/captures/
+android/.idea/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# ── tooling & noise ─────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vercel/
+.wrangler/
+dist/
+coverage/
+npm-debug.log*
+.idea/
+.vscode/
+*.swp
