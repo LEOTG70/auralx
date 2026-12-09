@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+.next/
+out/
+build/
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Android signing (never commit)
+auralx.keystore
+*.keystore
+!debug.keystore
+
+# Bubblewrap build artifacts
+app-release-*.apk
+auralx.apk
+twa-manifest.generated.json
+build/
+.twa/

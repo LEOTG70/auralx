@@ -1,0 +1,41 @@
+{
+  "packageId": "app.auralx.twa",
+  "host": "auralx.app",
+  "name": "AuralX",
+  "launcherName": "AuralX",
+  "display": "standalone",
+  "themeColor": "#0f0f14",
+  "navigationColor": "#0f0f14",
+  "backgroundColor": "#0f0f14",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://auralx.app/icon.svg",
+  "maskableIconUrl": "https://auralx.app/icon.svg",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./auralx.keystore",
+    "alias": "auralx"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Search",
+      "shortName": "Search",
+      "url": "/?t=search"
+    },
+    {
+      "name": "Radio",
+      "shortName": "Radio",
+      "url": "/?t=radio"
+    },
+    {
+      "name": "Library",
+      "shortName": "Library",
+      "url": "/?t=library"
+    }
+  ],
+  "output": {
+    "apk": "./auralx.apk"
+  }
+}
