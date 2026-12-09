@@ -105,6 +105,15 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   elapsedRef.current = elapsed;
   streamingRef.current = streaming;
 
+  // which URL we are on for the current recording, and whether play() succeeded
+  const sourceRef = useRef<{ key: string; list: string[]; index: number }>({
+    key: "",
+    list: [],
+    index: 0,
+  });
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+
   /* ── synth engine ─────────────────────────────────────────────────── */
   useEffect(() => {
     const instance = new AudioEngine();
@@ -126,17 +135,36 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !current) return;
-    const src = current.streamUrl;
-    if (!src) {
+
+    // several routes to the same recording: the same-origin proxy first, then
+    // the provider's own URL. The synth is the guaranteed-audible floor.
+    const candidates: string[] = [];
+    if (current.source === "worker") {
+      candidates.push(`/api/stream/${encodeURIComponent(current.key)}`);
+    }
+    if (current.streamUrl && /^https?:/.test(current.streamUrl)) {
+      candidates.push(current.streamUrl);
+    }
+
+    if (sourceRef.current.key === current.key) {
+      sourceRef.current.list = candidates;
+    } else {
+      sourceRef.current = { key: current.key, list: candidates, index: 0 };
+    }
+
+    if (candidates.length === 0) {
       audio.pause();
       setStreaming(false);
       return;
     }
-    if (audio.dataset.key !== current.key) {
-      audio.dataset.key = current.key;
+
+    const src = candidates[Math.min(sourceRef.current.index, candidates.length - 1)];
+    if (audio.getAttribute("src") !== src) {
       audio.src = src;
+      audio.load();
     }
     audio.volume = volume / 100;
+
     if (playing) {
       const attempt = audio.play();
       if (attempt) {
@@ -155,22 +183,69 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+
+    const tryNextSource = (): boolean => {
+      const s = sourceRef.current;
+      if (s.index + 1 < s.list.length) {
+        s.index += 1;
+        audio.src = s.list[s.index];
+        audio.load();
+        if (playingRef.current) void audio.play().catch(() => setStreaming(false));
+        setToast("That source failed — trying the next one");
+        return true;
+      }
+      return false;
+    };
+
     const onError = () => {
       if (!audio.getAttribute("src")) return;
+      if (tryNextSource()) return;
       setStreaming(false);
-      setToast("Stream unavailable on the edge — falling back to the AuralX synth render");
+      setToast("No stream available — the AuralX synth is rendering this track");
     };
     const onPlaying = () => setStreaming(true);
+    const onStalled = () => {
+      if (playingRef.current) setToast("Buffering from the edge…");
+    };
     const onEnded = () => endHandlerRef.current();
+
     audio.addEventListener("error", onError);
     audio.addEventListener("playing", onPlaying);
+    audio.addEventListener("stalled", onStalled);
+    audio.addEventListener("waiting", onStalled);
     audio.addEventListener("ended", onEnded);
     return () => {
       audio.removeEventListener("error", onError);
       audio.removeEventListener("playing", onPlaying);
+      audio.removeEventListener("stalled", onStalled);
+      audio.removeEventListener("waiting", onStalled);
       audio.removeEventListener("ended", onEnded);
     };
   }, []);
+
+  // a stream that claims to play but never advances is worse than silence
+  useEffect(() => {
+    if (!playing || !streaming) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    let lastTime = audio.currentTime;
+    let stalls = 0;
+    const id = setInterval(() => {
+      const a = audioRef.current;
+      if (!a) return;
+      if (a.currentTime > lastTime + 0.05) {
+        lastTime = a.currentTime;
+        stalls = 0;
+        return;
+      }
+      stalls += 1;
+      if (stalls >= 3) {
+        setStreaming(false);
+        setToast("The stream stalled — the AuralX synth takes over so music keeps going");
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [playing, streaming]);
 
   /* the synth renders anything the edge cannot stream */
   useEffect(() => {
@@ -334,6 +409,9 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
 
   const playTrack = useCallback(
     (track: Track, keys?: string[]) => {
+      // unlock WebAudio + the media element inside the tap itself
+      void engine?.resume();
+      void audioRef.current?.play().catch(() => {});
       const nextQueue = keys && keys.length ? keys : queue.length ? queue : queueBase;
       setQueue(nextQueue);
       setCurrentKey(track.key);
@@ -345,7 +423,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
         [{ key: track.key, at: Date.now() }, ...prev.filter((r) => r.key !== track.key)].slice(0, 24)
       );
     },
-    [queue, queueBase, markPlayed]
+    [queue, queueBase, markPlayed, engine]
   );
 
   const pickNextKey = useCallback(
@@ -406,6 +484,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   }, [queue, queueBase, currentKey, byKey, playTrack]);
 
   const togglePlay = useCallback(() => {
+    void engine?.resume();
     if (!current) {
       const first = queueBase[0];
       const track = first ? byKey.get(first) : null;
@@ -413,7 +492,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
       return;
     }
     setPlaying((p) => !p);
-  }, [current, queueBase, byKey, playTrack]);
+  }, [current, queueBase, byKey, playTrack, engine]);
 
   const handleTrackEnd = useCallback(() => {
     if (repeat === "one" && current) {

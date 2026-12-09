@@ -87,6 +87,14 @@ export class AudioEngine {
     this.schedule();
   }
 
+  /** Must be called from inside a user gesture — unlocks WebAudio on Android/Chrome. */
+  async resume(): Promise<void> {
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => {});
+    }
+  }
+
   pause(): void {
     if (this.scheduler) {
       clearInterval(this.scheduler);
