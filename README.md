@@ -52,3 +52,11 @@ git push -u origin main     # Deploy workflow → Cloudflare Workers
 git tag v1.4.0 && git push --tags
                             # Android workflow → muzii.apk on the GitHub Release
 ```
+
+## Alternative UI / build
+
+If you prefer the Apple-Music-style UI with a Bubblewrap TWA APK build (instead of
+the Jetpack Compose native Android shell), see the [`apple-ui-twa`][ui-branch]
+branch — same backend, different frontend + APK pipeline.
+
+[ui-branch]: https://github.com/LEOTG70/auralx/tree/apple-ui-twa
