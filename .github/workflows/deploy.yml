@@ -70,6 +70,10 @@ jobs:
         run: npx @opennextjs/cloudflare@latest build
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # inlined into the client bundle at build time — repository variables
+          # override these defaults
+          NEXT_PUBLIC_RELEASES_URL: ${{ vars.NEXT_PUBLIC_RELEASES_URL || 'https://github.com/LEOTG70/auralx/releases/latest' }}
+          MUZII_API_BASE: ${{ vars.MUZII_API_BASE || 'https://muzii.mn-bots.workers.dev' }}
 
       - name: Publish database secret to the Worker
         env:
@@ -104,3 +108,5 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          NEXT_PUBLIC_RELEASES_URL: ${{ vars.NEXT_PUBLIC_RELEASES_URL || 'https://github.com/LEOTG70/auralx/releases/latest' }}
+          MUZII_API_BASE: ${{ vars.MUZII_API_BASE || 'https://muzii.mn-bots.workers.dev' }}

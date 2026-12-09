@@ -38,7 +38,9 @@ jobs:
       - name: Build APK
         working-directory: android
         env:
-          AURALX_URL: ${{ vars.AURALX_URL || 'https://auralx.app/' }}
+          # override with the AURALX_URL repository variable; the default is the
+          # verified live deployment so the APK is never pointed at a placeholder
+          AURALX_URL: ${{ vars.AURALX_URL || 'https://auralx.nxbots.workers.dev/' }}
           AURALX_KEYSTORE_FILE: ${{ runner.temp }}/auralx.jks
           AURALX_KEYSTORE_PASSWORD: ${{ secrets.AURALX_KEYSTORE_PASSWORD }}
           AURALX_KEY_ALIAS: ${{ secrets.AURALX_KEY_ALIAS }}
