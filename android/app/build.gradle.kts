@@ -7,7 +7,7 @@ plugins {
 // The installed app points at the deployed web app:
 //   gradle :app:assembleRelease -PAURALX_URL=https://auralx.example.com/
 val auralxUrl: String = (project.findProperty("AURALX_URL") as String?)
-    ?: "https://auralx.app/"
+    ?: "https://auralx.nxbots.workers.dev/"
 
 android {
     namespace = "com.muzii.auralx"
@@ -17,8 +17,8 @@ android {
         applicationId = "com.muzii.auralx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.4.0"
+        versionCode = 15
+        versionName = "1.4.1"
 
         buildConfigField("String", "AURALX_URL", "\"$auralxUrl\"")
 
