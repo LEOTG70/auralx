@@ -26,6 +26,10 @@ dislikes stay on your device.
 
 ## Stack
 
+- **API** — `worker/` is the Cloudflare Worker the player talks to (catalogue,
+  ad-blocked streaming, playlists + import, radio, Jam Durable Objects).
+  Vendored from [MNTGXO/Muzii](https://github.com/MNTGXO/Muzii) (MIT) and
+  deployable as `auralx-api` — see [worker/README.md](./worker/README.md)
 - **Web app** — Next.js (App Router) + Tailwind, PWA manifest + service worker
 - **Player** — streamed from the Muzii Cloudflare Worker; a Web Audio synth
   renders anything the edge cannot stream, so the meters never stop
