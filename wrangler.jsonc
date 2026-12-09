@@ -13,6 +13,6 @@
   "observability": { "enabled": true },
   "vars": {
     "MUZII_API_BASE": "https://muzii.mn-bots.workers.dev",
-    "NEXT_PUBLIC_RELEASES_URL": "https://github.com/muzii-auralx/auralx/releases/latest"
+    "NEXT_PUBLIC_RELEASES_URL": "https://github.com/LEOTG70/auralx/releases/latest"
   }
 }

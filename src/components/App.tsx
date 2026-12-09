@@ -229,6 +229,60 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
       .catch(() => {});
   }, []);
 
+  /* ── device-local mirror (works even when the edge has no database) ── */
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("auralx-state");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<{
+        likes: string[];
+        dislikes: string[];
+        languages: string[];
+        recent: { key: string; at: number }[];
+        queue: string[];
+        position: number;
+        volume: number;
+      }>;
+      if (Array.isArray(saved.likes) && saved.likes.length) setLikes(saved.likes);
+      if (Array.isArray(saved.dislikes) && saved.dislikes.length) setDislikes(saved.dislikes);
+      if (Array.isArray(saved.languages) && saved.languages.length) setLanguages(saved.languages);
+      if (Array.isArray(saved.recent) && saved.recent.length) setRecent(saved.recent);
+      if (Array.isArray(saved.queue) && saved.queue.length) {
+        setQueue(saved.queue);
+        const start = saved.queue[0];
+        if (start) {
+          setCurrentKey(start);
+          setElapsed(typeof saved.position === "number" ? saved.position : 0);
+        }
+      }
+      if (typeof saved.volume === "number") setVolume(saved.volume);
+    } catch {
+      /* a corrupted mirror must never block playback */
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          "auralx-state",
+          JSON.stringify({
+            likes,
+            dislikes,
+            languages,
+            recent,
+            queue,
+            position: Math.floor(elapsedRef.current),
+            volume,
+          })
+        );
+      } catch {
+        /* private mode / quota — the server copy still applies */
+      }
+    }, 600);
+    return () => clearTimeout(id);
+  }, [likes, dislikes, languages, recent, queue, volume]);
+
   /* ── persist ──────────────────────────────────────────────────────── */
   const persist = useCallback(() => {
     const id = deviceIdRef.current;
