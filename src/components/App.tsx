@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Search, X } from "lucide-react";
 import { AudioEngine } from "@/lib/audio";
+import { toTrack } from "@/lib/muzii";
 import {
   effectiveSeconds,
   langLabel,
@@ -34,14 +35,27 @@ type Props = {
   heroImage: string;
 };
 
+const EDGE_BASE = "https://muzii.mn-bots.workers.dev";
+
+function mergeCatalog(remote: Track[], existing: Track[]): Track[] {
+  const seen = new Set(remote.map((t) => t.key));
+  return [...remote, ...existing.filter((t) => !seen.has(t.key))];
+}
+
 export default function App({ tracks, source, playlists, edge, radio, heroImage }: Props) {
-  const byKey = useMemo(() => new Map(tracks.map((t) => [t.key, t])), [tracks]);
+  // The catalogue is live state: if the server could not reach the Muzii edge,
+  // the browser reaches it directly so the feed is never a dummy list.
+  const [catalog, setCatalog] = useState<Track[]>(tracks);
+  const [catalogSource, setCatalogSource] = useState<"worker" | "local">(source);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const byKey = useMemo(() => new Map(catalog.map((t) => [t.key, t])), [catalog]);
   const queueBase = useMemo(() => {
     const seen = new Set<string>();
-    return tracks
+    return catalog
       .filter((t) => (seen.has(t.groupId) ? false : (seen.add(t.groupId), true)))
       .map((t) => t.key);
-  }, [tracks]);
+  }, [catalog]);
 
   /* ── playback state ───────────────────────────────────────────────── */
   const [engine, setEngine] = useState<AudioEngine | null>(null);
@@ -783,18 +797,60 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
     return () => clearTimeout(id);
   }, [toast]);
 
+  /* ── reach the Muzii edge one way or another ─────────────────────── */
+  const refreshCatalog = useCallback(async () => {
+    setRefreshing(true);
+    // 1. through our own API route (server-side, cached)
+    try {
+      const res = await fetch("/api/catalog", { cache: "no-store" });
+      const data = (await res.json()) as { source?: string; tracks?: Track[] };
+      if (data?.source === "worker" && Array.isArray(data.tracks) && data.tracks.length) {
+        setCatalog((prev) => mergeCatalog(data.tracks as Track[], prev));
+        setCatalogSource("worker");
+        setRefreshing(false);
+        return;
+      }
+    } catch {
+      /* fall through to the direct route */
+    }
+    // 2. straight from the browser to the worker (it sends CORS *)
+    try {
+      const res = await fetch(`${EDGE_BASE}/api/catalog`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      const raw = (await res.json()) as Record<string, unknown>[];
+      if (Array.isArray(raw) && raw.length) {
+        const remote = raw.map((r) => toTrack(r as unknown as Parameters<typeof toTrack>[0]));
+        setCatalog((prev) => mergeCatalog(remote, prev));
+        setCatalogSource("worker");
+        setRefreshing(false);
+        setToast("Live catalogue restored — straight from the Muzii edge");
+        return;
+      }
+    } catch {
+      /* offline */
+    }
+    setCatalogSource("local");
+    setRefreshing(false);
+    setToast("The Muzii edge is unreachable — playing the offline catalogue");
+  }, [setToast]);
+
+  useEffect(() => {
+    void refreshCatalog();
+  }, [refreshCatalog]);
+
   /* ── derived lists ────────────────────────────────────────────────── */
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const local = tracks.filter((t) =>
+    const local = catalog.filter((t) =>
       [t.title, t.artist, t.album, langLabel(t.language)].some((f) => f.toLowerCase().includes(q))
     );
     const seen = new Set<string>();
     return [...remoteHits, ...local]
       .filter((t) => (seen.has(t.key) ? false : (seen.add(t.key), true)))
       .slice(0, 18);
-  }, [query, tracks, remoteHits]);
+  }, [query, catalog, remoteHits]);
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-ink">
@@ -818,7 +874,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
             queueCount={queue.length}
             installed={installState === "installed"}
             edge={edge}
-            source={source}
+            source={catalogSource}
           />
         </aside>
 
@@ -876,7 +932,9 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
           </div>
 
           <Home
-            tracks={tracks}
+            tracks={catalog}
+            refreshing={refreshing}
+            onRefresh={() => void refreshCatalog()}
             heroImage={heroImage}
             engine={engine}
             currentKey={currentKey}
@@ -888,7 +946,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
             playlists={playlists}
             radio={radio}
             edge={edge}
-            source={source}
+            source={catalogSource}
             onPlayTrack={(track) => playTrack(track, queueBase)}
             onPlayKeys={(keys) => {
               const first = keys[0];

@@ -2,6 +2,7 @@ package com.muzii.auralx
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -17,10 +18,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -41,6 +46,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF0B0C11)
+private val Panel = Color(0xFF12141C)
 private val Mint = Color(0xFF5EE7C4)
 private val Muted = Color(0xFF9AA0B5)
 
@@ -51,11 +57,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        ContextCompat.startForegroundService(
-            this,
-            Intent(this, PlaybackService::class.java)
-        )
-
+        ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
         AuralXBridge.command = { name -> runOnUiThread { sendCommand(name) } }
 
         setContent {
@@ -63,20 +65,49 @@ class MainActivity : ComponentActivity() {
                 colorScheme = darkColorScheme(
                     primary = Mint,
                     background = Ink,
-                    surface = Color(0xFF12141C),
+                    surface = Panel,
                     onPrimary = Ink,
                     onBackground = Color(0xFFF4F3F8),
                     onSurface = Color(0xFFF4F3F8)
                 )
             ) {
-                AuralXScreen(
-                    onWebView = { webView = it },
-                    onRetry = { webView?.reload() },
-                    onBack = {
-                        val view = webView
-                        if (view?.canGoBack() == true) view.goBack() else finish()
-                    }
-                )
+                val prefs = remember { getSharedPreferences("auralx", MODE_PRIVATE) }
+                var serverUrl by remember {
+                    mutableStateOf(prefs.getString("server_url", null) ?: BuildConfig.AURALX_URL)
+                }
+                var needsSetup by remember { mutableStateOf(isUnconfigured(serverUrl)) }
+                var failed by remember { mutableStateOf(false) }
+
+                if (needsSetup) {
+                    ServerSetup(
+                        initial = if (isUnconfigured(serverUrl)) "" else serverUrl,
+                        onSave = { url ->
+                            prefs.edit().putString("server_url", url).apply()
+                            serverUrl = url
+                            needsSetup = false
+                            failed = false
+                            webView?.loadUrl(url)
+                        }
+                    )
+                } else {
+                    AuralXScreen(
+                        url = serverUrl,
+                        failed = failed,
+                        onFailed = { failed = it },
+                        onWebView = { webView = it },
+                        onRetry = {
+                            failed = false
+                            webView?.reload()
+                        },
+                        onChangeServer = {
+                            needsSetup = true
+                        },
+                        onBack = {
+                            val view = webView
+                            if (view?.canGoBack() == true) view.goBack() else finish()
+                        }
+                    )
+                }
             }
         }
 
@@ -127,16 +158,97 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /** True while the APK still points at the shipped placeholder instead of a real server. */
+    private fun isUnconfigured(url: String): Boolean {
+        val host = runCatching { Uri.parse(url).host }.getOrNull() ?: return true
+        return host.isBlank() || host.equals("auralx.app", ignoreCase = true)
+    }
+}
+
+/** First-run screen: point the app at wherever AuralX is deployed. */
+@Composable
+private fun ServerSetup(initial: String, onSave: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    val valid = runCatching { Uri.parse(value.trim()).scheme in listOf("https", "http") }.getOrDefault(false)
+
+    Scaffold(containerColor = Ink) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 28.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "Point AuralX at your server",
+                color = Color(0xFFF4F3F8),
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Text(
+                text = "This build ships without a hard-coded address, so the app works wherever you " +
+                    "deployed it — Cloudflare Workers, Vercel, Netlify or your own box.",
+                color = Muted,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                label = { Text("Server URL") },
+                placeholder = { Text("https://auralx.your-account.workers.dev/") },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Mint,
+                    unfocusedBorderColor = Muted.copy(alpha = 0.4f),
+                    focusedLabelColor = Mint,
+                    cursorColor = Mint
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 24.dp)
+            )
+
+            Button(
+                onClick = { onSave(value.trim().let { if (it.endsWith("/")) it else "$it/" }) },
+                enabled = valid,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Mint,
+                    contentColor = Ink,
+                    disabledContainerColor = Panel,
+                    disabledContentColor = Muted
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp)
+                    .height(52.dp)
+            ) {
+                Text("Open AuralX")
+            }
+
+            Text(
+                text = "You can change this later from the app — the URL is stored on the device only.",
+                color = Muted.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun AuralXScreen(
+    url: String,
+    failed: Boolean,
+    onFailed: (Boolean) -> Unit,
     onWebView: (WebView) -> Unit,
     onRetry: () -> Unit,
+    onChangeServer: () -> Unit,
     onBack: () -> Unit
 ) {
-    var failed by remember { mutableStateOf(false) }
     var canGoBack by remember { mutableStateOf(false) }
 
     BackHandler(enabled = canGoBack) { onBack() }
@@ -174,12 +286,15 @@ private fun AuralXScreen(
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty()
-                                return !(host.endsWith("auralx.app") || host.endsWith("mn-bots.workers.dev") || host == "localhost")
+                                val isOurs = host.endsWith("auralx.app") ||
+                                    host.endsWith("mn-bots.workers.dev") ||
+                                    host == "localhost"
+                                return !isOurs
                             }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                failed = false
+                            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                super.onPageFinished(view, finishedUrl)
+                                onFailed(false)
                                 canGoBack = view?.canGoBack() == true
                             }
 
@@ -188,12 +303,12 @@ private fun AuralXScreen(
                                 request: WebResourceRequest?,
                                 error: android.webkit.WebResourceError?
                             ) {
-                                if (request?.isForMainFrame == true) failed = true
+                                if (request?.isForMainFrame == true) onFailed(true)
                             }
                         }
                         webChromeClient = WebChromeClient()
 
-                        loadUrl(BuildConfig.AURALX_URL)
+                        loadUrl(url)
                         onWebView(this)
                     }
                 },
@@ -210,7 +325,7 @@ private fun AuralXScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "AuralX is offline",
+                        text = "AuralX can't reach the server",
                         color = Color(0xFFF4F3F8),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center
@@ -224,14 +339,21 @@ private fun AuralXScreen(
                         modifier = Modifier.padding(top = 12.dp)
                     )
                     Button(
-                        onClick = {
-                            failed = false
-                            onRetry()
-                        },
+                        onClick = onRetry,
                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
                         modifier = Modifier.padding(top = 24.dp)
                     ) {
                         Text("Try again")
+                    }
+                    Button(
+                        onClick = onChangeServer,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Panel,
+                            contentColor = Mint
+                        ),
+                        modifier = Modifier.padding(top = 12.dp)
+                    ) {
+                        Text("Change server URL")
                     }
                 }
             }

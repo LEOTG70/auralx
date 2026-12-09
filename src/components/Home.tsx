@@ -6,6 +6,7 @@ import {
   Heart,
   Play,
   Radio,
+  RefreshCw,
   Shield,
   Sparkles,
   TrendingUp,
@@ -32,6 +33,8 @@ type AlbumGroup = {
 
 export default function Home({
   tracks,
+  refreshing,
+  onRefresh,
   heroImage,
   engine,
   currentKey,
@@ -51,6 +54,8 @@ export default function Home({
   onInstall,
 }: {
   tracks: Track[];
+  refreshing: boolean;
+  onRefresh: () => void;
   heroImage: string;
   engine: AudioEngine | null;
   currentKey: string | null;
@@ -195,6 +200,23 @@ export default function Home({
               bars={34}
               className="hidden h-8 w-52 sm:block"
             />
+            <button
+              onClick={onRefresh}
+              className={`label flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[8px] transition-colors ${
+                source === "worker"
+                  ? "border-mint/30 text-mint hover:border-mint/60"
+                  : "border-amber/50 text-amber hover:border-amber"
+              }`}
+            >
+              <RefreshCw size={11} className={refreshing ? "animate-spin" : ""} />
+              {source === "worker"
+                ? refreshing
+                  ? "syncing edge…"
+                  : `edge · live · ${tracks.length} tracks`
+                : refreshing
+                  ? "reconnecting…"
+                  : "edge offline — tap to retry"}
+            </button>
             <span className="label flex shrink-0 items-center gap-1.5 rounded-full border border-mint/30 px-2.5 py-1 text-[8px] text-mint">
               <Shield size={11} /> ad blocker · {edge?.adblock ?? "local"}
             </span>
