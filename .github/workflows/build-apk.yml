@@ -24,13 +24,13 @@ jobs:
         run: npm ci
 
       - name: Build Next.js
+        env:
+          AURALX_URL: ${{ vars.AURALX_URL }}
+          NEXT_PUBLIC_MUZII_API_BASE: ${{ vars.NEXT_PUBLIC_MUZII_API_BASE || 'https://muzii.mn-bots.workers.dev' }}
+          NEXT_PUBLIC_RELEASES_URL: ${{ vars.NEXT_PUBLIC_RELEASES_URL || format('{0}/releases/tag/v0', github.server_url, github.repository) }}
         run: npm run build
 
       - name: Export static shell
-        # Bubblewrap / TWA only needs the public assets + manifest.
-        # We don't statically export Next (it has API routes), but we
-        # still want to verify the app builds before shipping the APK
-        # pointing at a deployed URL.
         run: echo "Next.js build complete"
 
   build-apk:
@@ -90,9 +90,10 @@ jobs:
       - name: Determine deploy URL
         id: url
         run: |
-          # For tag builds, use the canonical production URL. Override
-          # via the Deploy workflow / GitHub Pages / Vercel.
-          if [ -n "${{ vars.PRODUCTION_URL }}" ]; then
+          # Precedence: AURALX_URL > PRODUCTION_URL > GitHub Pages URL > default
+          if [ -n "${{ vars.AURALX_URL }}" ]; then
+            echo "url=${{ vars.AURALX_URL }}" >> $GITHUB_OUTPUT
+          elif [ -n "${{ vars.PRODUCTION_URL }}" ]; then
             echo "url=${{ vars.PRODUCTION_URL }}" >> $GITHUB_OUTPUT
           else
             echo "url=https://auralx.app" >> $GITHUB_OUTPUT

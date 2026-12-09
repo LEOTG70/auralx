@@ -27,7 +27,9 @@ export function AudioController() {
     if (!audioRef.current) {
       const el = new Audio();
       el.preload = "metadata";
-      el.crossOrigin = "anonymous";
+      // Don't set crossOrigin for SoundHelix (they don't send CORS headers on 206),
+      // but keep anonymous for everything else via the proxy which does.
+      el.crossOrigin = null as any;
       audioRef.current = el;
     }
   }, []);

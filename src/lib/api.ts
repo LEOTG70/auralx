@@ -1,8 +1,25 @@
-// AuralX client — talks to the Muzii Cloudflare Worker at
-// https://muzii.mn-bots.workers.dev which backs the catalog, search,
-// playlists, radio, jam and streaming.
+// AuralX client — talks to the Muzii Cloudflare Worker that backs the
+// catalog, search, playlists, radio, jam, and streaming.
+//
+// Override with NEXT_PUBLIC_MUZII_API_BASE to point at your own Worker,
+// e.g. https://muzii.YOUR-DOMAIN.workers.dev
 
-export const API_BASE = "https://muzii.mn-bots.workers.dev";
+const DEFAULT_API_BASE = "https://muzii.mn-bots.workers.dev";
+
+export const API_BASE: string =
+  (typeof process !== "undefined" && process.env.NEXT_PUBLIC_MUZII_API_BASE) ||
+  DEFAULT_API_BASE;
+
+// Public releases page for auralx.apk downloads
+export const RELEASES_URL: string =
+  (typeof process !== "undefined" && process.env.NEXT_PUBLIC_RELEASES_URL) ||
+  "https://github.com/LEOTG70/auralx/releases/latest";
+
+// Canonical site URL (used only server-side for metadata; client uses window.location)
+export const SITE_URL: string =
+  (typeof process !== "undefined" && process.env.AURALX_URL) ||
+  (typeof process !== "undefined" && process.env.NEXT_PUBLIC_SITE_URL) ||
+  "";
 
 export interface MuziiTrack {
   id: string;
@@ -131,6 +148,22 @@ export function seedToGradient(seed: number): string {
   return `linear-gradient(135deg, hsl(${hue1}, 70%, 55%) 0%, hsl(${hue2}, 75%, 45%) 100%)`;
 }
 
+// The Muzii Worker returns streamUrl values like
+//   https://www.soundhelix.com/examples/js/electronic/SoundHelix-Song-N.mp3
+// Those /js/electronic/ paths don't exist on SoundHelix (they 500). The real
+// working URLs live under /examples/mp3/. Rewrite them here so tracks play.
+function fixStreamUrl(raw: string | undefined, id: string): string {
+  if (!raw) return streamUrlFor(id);
+  if (raw.startsWith("ytmusic://") || raw.startsWith("jiosaavn://")) {
+    return streamUrlFor(id);
+  }
+  // SoundHelix path fix
+  if (raw.includes("soundhelix.com/examples/js/")) {
+    return raw.replace("/examples/js/", "/examples/").replace(/\/electronic\/?/, "/");
+  }
+  return raw;
+}
+
 // Build a proxied stream URL so audio tags can range-request without issues.
 // (Direct streamUrl also works thanks to CORS, but route through our API so
 // the ad-blocker service worker can also filter ads before they hit.)
@@ -138,15 +171,9 @@ export function streamUrlFor(trackId: string): string {
   return `/api/stream/${encodeURIComponent(trackId)}`;
 }
 
-// Resolve the actual playable URL for a track — prefer the proxied one for
-// ytmusic:// IDs (the worker resolves those), but pass direct http(s) URLs
-// through as-is.
+// Resolve the actual playable URL for a track.
 export function playableUrl(t: MuziiTrack): string {
-  if (!t.streamUrl) return streamUrlFor(t.id);
-  if (t.streamUrl.startsWith("ytmusic://") || t.streamUrl.startsWith("jiosaavn://")) {
-    return streamUrlFor(t.id);
-  }
-  return t.streamUrl;
+  return fixStreamUrl(t.streamUrl, t.id);
 }
 
 // ---- Jam -------------------------------------------------------------------

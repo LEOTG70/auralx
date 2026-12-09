@@ -11,27 +11,33 @@ export function useCatalog() {
   const setTracks = usePlayer(s => s.setTracks);
   const [tracks, setTracksState] = useState<MuziiTrack[] | null>(null);
   const [playlists, setPlaylistsState] = useState<MuziiPlaylist[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!catalogPromise) catalogPromise = getCatalog();
     if (!playlistsPromise) playlistsPromise = getPlaylists();
     let cancelled = false;
-    Promise.all([catalogPromise, playlistsPromise]).then(([cat, pls]) => {
-      if (cancelled) return;
-      setTracks(cat);
-      // Also include tracks embedded in playlists
-      const extras: MuziiTrack[] = [];
-      for (const pl of pls) {
-        for (const t of pl.tracks ?? []) extras.push(t);
-      }
-      if (extras.length) setTracks(extras);
-      setTracksState(cat);
-      setPlaylistsState(pls);
-    });
+    Promise.all([catalogPromise, playlistsPromise])
+      .then(([cat, pls]) => {
+        if (cancelled) return;
+        // Merge catalog tracks + tracks embedded in playlists (dedup by id).
+        const merged = new Map<string, MuziiTrack>();
+        for (const t of cat) merged.set(t.id, t);
+        for (const pl of pls) {
+          for (const t of pl.tracks ?? []) merged.set(t.id, t);
+        }
+        const all = Array.from(merged.values());
+        setTracks(all);
+        setTracksState(all);
+        setPlaylistsState(pls);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err?.message ?? err));
+      });
     return () => { cancelled = true; };
   }, [setTracks]);
 
-  return { tracks, playlists };
+  return { tracks, playlists, error };
 }
 
 // Helper to group catalog tracks by album (string key)

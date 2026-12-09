@@ -1,33 +1,44 @@
 # Deploy & release guide
 
-Everything in this repo deploys from GitHub Actions. You can push the same
-codebase to:
+Everything in this repo deploys from GitHub Actions. The same codebase
+produces three artifacts:
 
-- **Vercel / Netlify / Render** (full Next.js, server-rendered, stream proxy)
-- **Cloudflare Pages** via `@cloudflare/next-on-pages`
-- **GitHub Pages** (static export — the stream proxy still points to the
-  Cloudflare Worker, so playback works even with a static host)
-- **Android** as a native APK (TWA) — built by Bubblewrap in CI
+| Artifact | Source | Output |
+|---|---|---|
+| Web PWA (Next.js) | `.github/workflows/deploy-pages.yml` or Vercel | URL set via `AURALX_URL` |
+| Android APK (TWA) | `.github/workflows/build-apk.yml` | `auralx.apk` on GitHub Releases |
+| Self-hosted Muzii Worker | `https://muzii.mn-bots.workers.dev` (default) | Override with `NEXT_PUBLIC_MUZII_API_BASE` |
 
-## One-time setup in GitHub
+## Environment variables
 
-1. Push this repo to GitHub.
-2. Add these **Actions secrets** (Settings → Secrets and variables → Actions):
+All variables are optional — sane defaults are baked in.
 
-   | Secret              | Value                                   |
-   |---------------------|-----------------------------------------|
-   | `KEYSTORE_BASE64`   | Output of `base64 -w 0 auralx.keystore` |
-   | `KEYSTORE_PASSWORD` | keystore password                       |
-   | `KEY_ALIAS`         | `auralx`                                |
-   | `KEY_PASSWORD`      | key password                            |
+| Variable | Where to set | Default | Purpose |
+|---|---|---|---|
+| `AURALX_URL` | Vercel / CF Pages / GH Pages / repo variables | (current request host) | Canonical public URL of the deployed web app. Used for metadata, manifest, canonical URLs, and as the TWA origin. |
+| `NEXT_PUBLIC_MUZII_API_BASE` | Vercel / CF Pages / repo variables | `https://muzii.mn-bots.workers.dev` | Base URL of the Muzii Cloudflare Worker that serves catalog, search, streams. |
+| `NEXT_PUBLIC_RELEASES_URL` | Vercel / CF Pages / repo variables | `https://github.com/LEOTG70/auralx/releases/latest` | Where the "Download APK" link points. Shown in the install banner on desktop/Android. |
+| `DATABASE_URL` | Vercel / hosting | — | Only needed if you wire up cloud-synced likes/state; the PWA works 100% client-side without it. |
 
-3. *(Optional)* Add a **repository variable**:
-   - `PRODUCTION_URL` — e.g. `https://auralx.app` (used by the APK workflow
-     so the TWA points at your real deploy).
-   - `NEXT_PUBLIC_BASE_PATH` — set this to `/your-repo-name` if you deploy
-     to GitHub Pages without a custom domain.
+The template lives at `.env.example`. For local dev:
 
-## Generate the signing key
+```bash
+cp .env.example .env.local
+npm run dev
+```
+
+## Android signing secrets (GitHub Actions)
+
+In the repo under **Settings → Secrets and variables → Actions**, add:
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w 0 auralx.keystore` |
+| `KEYSTORE_PASSWORD` | keystore password |
+| `KEY_ALIAS` | `auralx` |
+| `KEY_PASSWORD` | key password |
+
+Generate the key once:
 
 ```bash
 keytool -genkey -v \
@@ -36,21 +47,17 @@ keytool -genkey -v \
   -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-Then encode it to base64 for the secret:
+**Never commit `auralx.keystore`**. It's already in `.gitignore`.
 
-```bash
-base64 -w 0 auralx.keystore | pbcopy   # macOS
-# or
-base64 -w 0 auralx.keystore            # Linux — copy the output
-```
+Under **Variables** (these are public, not secret):
 
-After the first APK build, grab the SHA-256 fingerprint from the workflow
-log ("SHA-256 cert fingerprint: …") and paste it into
-`public/.well-known/assetlinks.json`. Commit that file and re-deploy the
-web app — otherwise Android shows the URL bar the first time you open
-the APK.
+| Variable | Value |
+|---|---|
+| `AURALX_URL` | Your production URL (e.g. `https://auralx.vercel.app`) |
+| `NEXT_PUBLIC_MUZII_API_BASE` | Only set if you self-host the worker |
+| `NEXT_PUBLIC_RELEASES_URL` | Auto-defaults to the repo's releases page |
 
-## Cut an APK release
+## Cut a release
 
 ```bash
 git tag v1.0.0
@@ -59,54 +66,49 @@ git push origin v1.0.0
 
 The `build-apk.yml` workflow will:
 
-1. Build the Next.js app.
+1. Build the Next.js app with your env vars injected.
 2. Install JDK + Android SDK + Bubblewrap.
-3. Write the keystore from your secret.
-4. Generate a TWA pointing at `$PRODUCTION_URL`.
-5. Build and sign the APK.
-6. Create a GitHub Release with `auralx.apk` attached.
+3. Generate a TWA that opens `$AURALX_URL`.
+4. Sign it with your keystore.
+5. Attach `auralx.apk` to the GitHub Release.
 
-You can also run it on pull requests or manual dispatch to get an
-unsigned debug APK from the **Artifacts** section.
+After the first APK build, copy the SHA-256 fingerprint from the workflow log
+into `public/.well-known/assetlinks.json` and push — this tells Android your
+APK and your web app are the same app (removes the URL bar inside the TWA).
 
-## Deploy the web app
+## Deploy targets
 
-### Vercel (easiest)
+### Vercel (recommended)
 
-1. Go to <https://vercel.com/new> and import the repo.
-2. Leave all settings at default.
-3. After the first deploy, set `PRODUCTION_URL` to your Vercel URL (or
-   the custom domain you attach), then push a new tag to build an APK
-   that points at it.
+1. Go to <https://vercel.com/new>, import the repo.
+2. In **Settings → Environment Variables**, add `AURALX_URL`,
+   `NEXT_PUBLIC_MUZII_API_BASE` (if self-hosting the worker), and
+   `NEXT_PUBLIC_RELEASES_URL`.
+3. Deploy. Set `AURALX_URL` to the Vercel URL or your custom domain.
+4. Back in GitHub repo variables, set `AURALX_URL` to the same URL so the APK
+   build uses it.
 
 ### Cloudflare Pages
 
-1. Connect the repo in Cloudflare Pages.
-2. Build command: `npx @cloudflare/next-on-pages`.
-3. Output directory: `.vercel/output/static`.
-4. Add an env var `NODE_VERSION=20`.
+- Build command: `npx @cloudflare/next-on-pages`
+- Output: `.vercel/output/static`
+- Add the same env vars in Pages → Settings.
 
 ### GitHub Pages
 
-The `deploy-pages.yml` workflow handles this. Enable Pages in repo
-settings and select "GitHub Actions" as the source. Note that the
-`/api/stream/[id]` proxy is a dynamic route — on Pages the client
-streams directly from the Cloudflare Worker (`muzii.mn-bots.workers.dev`)
-which already supports CORS + Range requests.
+- Enable Pages (source: GitHub Actions) in repo settings.
+- `deploy-pages.yml` handles publishing on pushes to `main`.
+- If you don't use a custom domain, set `NEXT_PUBLIC_BASE_PATH=/auralx`
+  (separate from `AURALX_URL`).
 
-## Install the APK on your phone
+## Self-host the Muzii Worker
 
-1. Download `auralx.apk` from the latest GitHub Release.
-2. On Android: open it and allow "Install from unknown sources" when prompted.
-3. The app opens full-screen, with its own icon, no browser bar, and
-   supports background audio + lock-screen controls via the PWA audio
-   session.
+By default the app uses the public worker at `muzii.mn-bots.workers.dev`. If
+you want to run your own:
 
-iOS users can't install APKs — they should open the site in Safari and
-tap Share → Add to Home Screen. They get an identical experience.
-
-## Updating the app
-
-- The PWA auto-updates via the service worker when you ship a new build.
-- For Android, bump the `appVersionCode` in `twa-manifest.json`, push a
-  new tag `v1.1.0`, and distribute the new APK.
+1. Fork the Muzii worker repo (or write your own matching the API in
+   `src/lib/api.ts` — endpoints are `/api/catalog`, `/api/playlists`,
+   `/api/search?q=`, `/api/radio`, `/api/track/:id`, `/api/stream/:id`).
+2. Deploy it to Cloudflare Workers.
+3. Set `NEXT_PUBLIC_MUZII_API_BASE` to your worker's URL in Vercel / Pages
+   and as a GitHub repo variable.

@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { XIcon, InstallIcon, ShieldIcon, MusicIcon } from "./icons";
 import { usePlayer } from "@/lib/playerStore";
+import { RELEASES_URL } from "@/lib/api";
 
 export function InstallBanner() {
   const show = usePlayer(s => s.showInstallBanner);
@@ -44,6 +45,16 @@ export function InstallBanner() {
           </button>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {!isIOS && (
+            <a
+              href={RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 md:inline-block"
+            >
+              APK
+            </a>
+          )}
           <div className="hidden items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-xs text-white/80 md:flex">
             <ShieldIcon size={12} /> Ad blocker on
           </div>
@@ -84,7 +95,16 @@ export function InstallBanner() {
                 <li>Tap <strong>Install app</strong> / <strong>Install AuralX</strong>.</li>
               </ol>
               <p className="mt-2 text-white/60">
-                Prefer an APK? Grab the latest <span className="text-white">muzii.apk</span> from the releases page — it's a work in progress.
+                Prefer an APK?{" "}
+                <a
+                  href={RELEASES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-white underline hover:text-[#ff8a9a]"
+                >
+                  Download auralx.apk
+                </a>{" "}
+                from the latest release. It's a work in progress.
                 Both installs give you: separate icon, full-screen, background play, lock-screen controls, and offline cache.
               </p>
             </div>

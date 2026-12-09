@@ -9,11 +9,16 @@ import { useView } from "@/lib/viewStore";
 import { useCatalog, uniqueAlbums, uniqueArtists } from "@/lib/hooks";
 import { seedToGradient, type MuziiTrack, type MuziiPlaylist } from "@/lib/api";
 
+function Skeleton({ className = "" }: { className?: string }) {
+  return <div className={`animate-pulse rounded-md bg-white/5 ${className}`} />;
+}
+
 export function HomeView() {
   const play = usePlayer(s => s.play);
   const navigate = useView(s => s.navigate);
   const setTracks = usePlayer(s => s.setTracks);
-  const { tracks, playlists } = useCatalog();
+  const { tracks, playlists, error } = useCatalog();
+  const loading = !tracks && !error;
 
   // "Top songs" = first few catalog tracks (for a real app this would be personalized;
   // here we also add liked tracks to the front if available).
@@ -54,22 +59,41 @@ export function HomeView() {
   const currentHour = new Date().getHours();
   const greeting = currentHour < 5 ? "Still up?" : currentHour < 12 ? "Good morning" : currentHour < 18 ? "Good afternoon" : "Good evening";
 
+  if (error) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-2 px-6 text-center">
+        <div className="text-lg font-semibold text-white">Couldn't reach the music service</div>
+        <p className="max-w-md text-sm text-white/60">
+          AuralX streams from the Cloudflare Worker at muzii.mn-bots.workers.dev.
+          Check your connection and reload.
+        </p>
+        <button
+          onClick={() => window.location.reload()}
+          className="mt-3 rounded-full bg-[#fa2d48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#ff3d58]"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-10 px-6 py-6 md:px-10 md:py-8">
       <section>
         <h1 className="text-3xl font-bold tracking-tight">{greeting}</h1>
         <p className="mt-1 text-white/60">Pick up where you left off, or try something made for you.</p>
 
-        {!tracks && (
+        {loading && (
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2, 3, 4, 5].map(i => (
-              <div key={i} className="h-16 animate-pulse rounded-lg bg-white/5" />
+              <Skeleton key={i} className="h-16" />
             ))}
           </div>
         )}
 
-        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {heroPlaylists.map(pl => (
+        {!loading && (
+          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {heroPlaylists.map(pl => (
             <button
               key={pl.id}
               onClick={() => handlePlaylistClick(pl.id)}
@@ -85,7 +109,8 @@ export function HomeView() {
               </div>
             </button>
           ))}
-        </div>
+          </div>
+        )}
       </section>
 
       {topSongs.length > 0 && (

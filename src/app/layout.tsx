@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { SITE_URL } from "@/lib/api";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://auralx.app";
+const siteUrl = process.env.AURALX_URL || SITE_URL || "https://auralx.app";
 
 export const metadata: Metadata = {
   title: "AuralX — Music, ad-free",
