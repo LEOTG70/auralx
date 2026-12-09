@@ -19,7 +19,7 @@ export type InstallState = "available" | "installed" | "ios" | "unsupported";
 /** Where the release pipeline publishes muzii.apk (see DEPLOY.md). */
 const RELEASES =
   process.env.NEXT_PUBLIC_RELEASES_URL ??
-  "https://github.com/muzii-auralx/auralx/releases/latest";
+  "https://github.com/LEOTG70/auralx/releases/latest";
 
 const FEATURES: { n: string; title: string; body: string; tag: string }[] = [
   {
