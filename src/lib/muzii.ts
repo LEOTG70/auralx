@@ -1,5 +1,5 @@
 /**
- * Client for the Muzii Cloudflare Worker — the real backing service for AuralX.
+ * Client for the AuralX Cloudflare Worker & Audio Gateway.
  *
  *   GET  /health              → { ok, app, provider, chain, adblock }
  *   GET  /api/catalog         → Track[]
@@ -8,22 +8,16 @@
  *   GET  /api/radio           → Track[]
  *   GET  /api/track/:id       → Track
  *   GET  /api/stream/:id      → audio bytes (range supported, CORS *)
- *   POST /api/playlist/import → { source, title, tracks, unmatched }
- *   GET  /api/jam/:code       → JamRoomState
- *   POST /api/jam             → { hostToken, code, state }
- *
- * Every call is defensive: the worker may be cold, rate-limited or offline, and
- * AuralX has to keep working (synth render + bundled catalogue) when it is.
- *
- * NOTE (Vite port): the original read `process.env.MUZII_API_BASE` and passed a
- * Next-only `next: { revalidate }` fetch option. Both are replaced with a Vite
- * env read (`import.meta.env`) and a standard `RequestInit`.
+ *   GET  /api/resolve/:id     → { id, streamUrl }
+ *   POST /api/jam             → { hostToken, code, room }
+ *   GET/POST /api/jam/:code   → JamRoomState
  */
 import type { EdgeStatus, JamRoomState, Mood, Playlist, Track } from "@/lib/types";
 
 export const MUZII_BASE =
-  (import.meta.env.VITE_MUZII_API_BASE as string | undefined) ??
-  "https://muzii.mn-bots.workers.dev";
+  typeof window !== "undefined" && window.location.hostname.includes("workers.dev")
+    ? window.location.origin
+    : "https://auralx.nxbots.workers.dev";
 
 type RawTrack = {
   id: string;
@@ -35,6 +29,7 @@ type RawTrack = {
   artworkUrl?: string;
   gradientSeed?: number;
   language?: string;
+  year?: number;
 };
 
 type RawPlaylist = {
@@ -62,16 +57,22 @@ function deriveParams(seed: number) {
 
 function secondsFrom(raw: RawTrack): number {
   if (raw.durationSec && raw.durationSec > 0) return Math.round(raw.durationSec);
-  // some providers fold the duration into the album field ("2:52")
   const m = /^(\d{1,3}):(\d{2})$/.exec((raw.album ?? "").trim());
   if (m) return Number(m[1]) * 60 + Number(m[2]);
-  return 0;
+  return 240;
 }
 
 export function toTrack(raw: RawTrack): Track {
   const seed = Number.isFinite(raw.gradientSeed) ? Number(raw.gradientSeed) : 0;
   const params = deriveParams(seed);
-  const stream = raw.streamUrl ?? "";
+  let stream = (raw.streamUrl ?? "").trim();
+
+  if (!stream || stream.startsWith("jiosaavn://") || stream.startsWith("js:")) {
+    stream = `${MUZII_BASE}/api/stream/${encodeURIComponent(String(raw.id))}`;
+  } else if (stream.startsWith("/")) {
+    stream = `${MUZII_BASE}${stream}`;
+  }
+
   return {
     key: String(raw.id),
     groupId: String(raw.id),
@@ -86,69 +87,63 @@ export function toTrack(raw: RawTrack): Track {
     scale: params.scale,
     root: params.root,
     bpm: params.bpm,
-    year: new Date().getFullYear(),
+    year: raw.year ?? new Date().getFullYear(),
     gradientSeed: seed,
-    // ytmusic:// entries resolve through the worker's stream endpoint
-    streamUrl: /^https?:\/\//.test(stream)
-      ? stream
-      : `${MUZII_BASE}/api/stream/${encodeURIComponent(String(raw.id))}`,
+    streamUrl: stream,
   };
 }
 
-async function workerFetch<T>(
-  path: string,
-  init?: RequestInit,
-  _revalidate = 60
-): Promise<T | null> {
-  try {
-    const res = await fetch(`${MUZII_BASE}${path}`, {
-      ...init,
-      headers: { accept: "application/json", ...(init?.headers ?? {}) },
-      signal: AbortSignal.timeout(9000),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch (err) {
-    console.error(`[auralx] muzii ${path} failed`, err);
-    return null;
+async function workerFetch<T>(path: string, init?: RequestInit): Promise<T | null> {
+  const endpoints = [
+    `${MUZII_BASE}${path}`,
+    `https://auralx.nxbots.workers.dev${path}`,
+    `https://muzii.mn-bots.workers.dev${path}`,
+  ];
+
+  for (const ep of endpoints) {
+    try {
+      const res = await fetch(ep, {
+        ...init,
+        headers: { accept: "application/json", ...(init?.headers ?? {}) },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+    } catch {
+      // try next endpoint
+    }
   }
+  return null;
 }
 
 export async function getEdgeStatus(): Promise<EdgeStatus | null> {
-  return workerFetch<EdgeStatus>("/health", undefined, 30);
+  return workerFetch<EdgeStatus>("/health");
 }
 
 export async function getWorkerCatalog(): Promise<Track[] | null> {
-  const raw = await workerFetch<RawTrack[]>("/api/catalog", undefined, 120);
+  const raw = await workerFetch<RawTrack[]>("/api/catalog");
   if (!Array.isArray(raw) || raw.length === 0) return null;
   return raw.map(toTrack);
 }
 
 export async function searchWorker(q: string): Promise<Track[]> {
-  const raw = await workerFetch<RawTrack[]>(
-    `/api/search?q=${encodeURIComponent(q)}`,
-    undefined,
-    30
-  );
+  const raw = await workerFetch<RawTrack[]>(`/api/search?q=${encodeURIComponent(q)}`);
   return Array.isArray(raw) ? raw.map(toTrack) : [];
 }
 
 export async function getWorkerTrack(id: string): Promise<Track | null> {
-  const raw = await workerFetch<RawTrack>(
-    `/api/track/${encodeURIComponent(id)}`,
-    undefined,
-    300
-  );
+  const raw = await workerFetch<RawTrack>(`/api/track/${encodeURIComponent(id)}`);
   return raw && raw.id ? toTrack(raw) : null;
 }
 
 export async function getWorkerRadio(): Promise<Track[]> {
-  const raw = await workerFetch<RawTrack[]>("/api/radio", undefined, 60);
+  const raw = await workerFetch<RawTrack[]>("/api/radio");
   return Array.isArray(raw) ? raw.map(toTrack) : [];
 }
 
 export async function getWorkerPlaylists(): Promise<Playlist[] | null> {
-  const raw = await workerFetch<RawPlaylist[]>("/api/playlists", undefined, 120);
+  const raw = await workerFetch<RawPlaylist[]>("/api/playlists");
   if (!Array.isArray(raw) || raw.length === 0) return null;
   return raw.map((p) => ({
     id: String(p.id),
@@ -159,6 +154,17 @@ export async function getWorkerPlaylists(): Promise<Playlist[] | null> {
       "linear-gradient(135deg, rgba(94,231,196,0.35), rgba(138,123,255,0.35))",
     tracks: (p.tracks ?? []).map(toTrack),
   }));
+}
+
+export async function resolveStreamUrl(id: string): Promise<string | null> {
+  try {
+    const res = await workerFetch<{ id: string; streamUrl: string }>(
+      `/api/resolve/${encodeURIComponent(id)}`
+    );
+    return res?.streamUrl ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function importPlaylist(input: string): Promise<{
@@ -200,16 +206,13 @@ export async function createJam(hostName: string): Promise<{
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ hostName }),
-    },
-    0
+    }
   );
 }
 
 export async function getJamState(code: string): Promise<JamRoomState | null> {
   const raw = await workerFetch<JamRoomState | JamRoomState[] | { error: string }>(
-    `/api/jam/${encodeURIComponent(code)}`,
-    undefined,
-    0
+    `/api/jam/${encodeURIComponent(code)}`
   );
   if (!raw || typeof raw !== "object") return null;
   if ("error" in raw) return null;
@@ -227,8 +230,7 @@ export async function syncJam(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
-    },
-    0
+    }
   );
   if (!raw || typeof raw !== "object" || "error" in raw) return null;
   return raw as JamRoomState;
