@@ -182,8 +182,18 @@ export default function NowPlaying({
               {current ? `${current.artist} · ${current.album}` : "Pick a track to start the session"}
             </p>
             {current && (
-              <p className="label mt-0.5 text-[8px]">
-                {streaming ? "muzii edge stream" : "auralx synth render"} · {current.source}
+              <p className="label mt-0.5 flex items-center gap-1.5 text-[8px]">
+                {streaming ? (
+                  <>
+                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-mint shadow-[0_0_6px_#5ee7c4]" />
+                    Muzii edge stream
+                  </>
+                ) : (
+                  <>
+                    <EqBars active tone="text-mint" />
+                    AuralX Synth live
+                  </>
+                )}
               </p>
             )}
           </div>

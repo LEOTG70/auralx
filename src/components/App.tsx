@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Search, X } from "lucide-react";
 import { AudioEngine } from "@/lib/audio";
 import { searchWorker, toTrack } from "@/lib/muzii";
+import { searchITunes } from "@/lib/itunes";
 import {
   effectiveSeconds,
   langLabel,
@@ -106,6 +107,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [remoteHits, setRemoteHits] = useState<Track[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [installState, setInstallState] = useState<InstallState>("unsupported");
@@ -137,7 +139,16 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   useEffect(() => {
     const instance = new AudioEngine();
     setEngine(instance);
-    return () => instance.dispose();
+    // Mobile autoplay policy: unlock WebAudio on the first gesture anywhere,
+    // so the first song tap already has a running AudioContext.
+    const unlock = () => void instance.resume();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      instance.dispose();
+    };
   }, []);
 
   /* ── streamed audio (Muzii edge) ──────────────────────────────────── */
@@ -226,7 +237,12 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
     };
     const onPlaying = () => setStreaming(true);
     const onStalled = () => {
-      if (playingRef.current) setToast("Buffering from the edge…");
+      if (!playingRef.current) return;
+      // Only a genuine remote stream may show edge-buffering; the synth/local
+      // renderer has no network source, so an empty media element must not
+      // raise this toast while the Web Audio engine is playing.
+      if (!audio.currentSrc || !/^https?:/.test(audio.currentSrc)) return;
+      setToast("Buffering from the edge…");
     };
     const onEnded = () => endHandlerRef.current();
 
@@ -727,24 +743,50 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jamCode]);
 
-  /* ── search across the worker ─────────────────────────────────────── */
+  /* ── search: fast global previews (iTunes) + Muzii edge catalogue ──── */
   useEffect(() => {
     const q = query.trim();
     if (q.length < 2) {
       setRemoteHits([]);
+      setSearchLoading(false);
       return;
     }
+    setSearchLoading(true);
+    let alive = true;
     const id = setTimeout(() => {
-      // Vite port: query the Muzii edge directly. The original same-origin
-      // /api/search proxy route is preserved in /upstream/auralx/src/app/api.
-      searchWorker(q)
+      // Merge each source as it resolves, de-duplicating by track key.
+      const merge = (incoming: Track[]) => {
+        if (!alive || !incoming.length) return;
+        setRemoteHits((prev) => {
+          const seen = new Set(prev.map((t) => t.key));
+          const fresh = incoming.filter((t) => !seen.has(t.key));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+        registerTracks(incoming);
+      };
+      // Fast, reliable global catalogue with directly playable previews.
+      void searchITunes(q)
         .then((list) => {
-          setRemoteHits(list);
-          registerTracks(list);
+          merge(list);
+          if (alive) setSearchLoading(false);
         })
-        .catch(() => setRemoteHits([]));
-    }, 280);
-    return () => clearTimeout(id);
+        .catch(() => alive && setSearchLoading(false));
+      // Muzii edge catalogue — full uploads when its providers are healthy;
+      // can be slow/degraded, so its clean results append whenever they land.
+      void searchWorker(q)
+        .then((list) =>
+          merge(
+            list.filter(
+              (t) => !/^sh-\d+$/i.test(t.key) && !/soundhelix\.com/i.test(t.streamUrl ?? "")
+            )
+          )
+        )
+        .catch(() => {});
+    }, 260);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
   }, [query]);
 
   /* ── lock-screen + headset controls (background play) ─────────────── */
@@ -933,19 +975,29 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
       });
       const raw = (await res.json()) as Record<string, unknown>[];
       if (Array.isArray(raw) && raw.length) {
-        const remote = raw.map((r) => toTrack(r as unknown as Parameters<typeof toTrack>[0]));
-        setCatalog((prev) => mergeCatalog(remote, prev));
-        setCatalogSource("worker");
-        setRefreshing(false);
-        setToast("Live catalogue restored — straight from the Muzii edge");
-        return;
+        // Drop the worker's bundled `demo` provider fallback: generic
+        // SoundHelix samples (ids `sh-*`) whose /api/stream/:id answers 502 and
+        // whose direct MP3s are third-party-flaky. They used to hijack the top
+        // of the feed and strand the player on a hanging stream. The curated,
+        // synth-rendered catalogue leads until real JioSaavn/YouTube tracks return.
+        const remote = raw
+          .map((r) => toTrack(r as unknown as Parameters<typeof toTrack>[0]))
+          .filter((t) => !/^sh-\d+$/i.test(t.key) && !/soundhelix\.com/i.test(t.streamUrl ?? ""));
+        if (remote.length) {
+          setCatalog((prev) => mergeCatalog(remote, prev));
+          setCatalogSource("worker");
+          setRefreshing(false);
+          setToast("Live catalogue restored — straight from the Muzii edge");
+          return;
+        }
       }
     } catch {
-      /* offline */
+      /* offline / timeout — the bundled catalogue still plays */
     }
+    // Edge is reachable but only serving its offline demo (or timed out):
+    // stay on the curated catalogue quietly instead of raising an error toast.
     setCatalogSource("local");
     setRefreshing(false);
-    setToast("The Muzii edge is unreachable — playing the offline catalogue");
   }, [setToast]);
 
   useEffect(() => {
@@ -959,15 +1011,24 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
 
   /* ── derived lists ────────────────────────────────────────────────── */
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
+    const q = query.trim();
+    if (q.length < 1) return [];
+    // Fold case, accents and separators so "Kagitha", "kagitha-kuruvi" and
+    // "Kagitha Kuruvi" all match the same entry.
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9\u0900-\u097f\u0b80-\u0bff]+/g, "");
+    const needle = norm(q);
     const local = catalog.filter((t) =>
-      [t.title, t.artist, t.album, langLabel(t.language)].some((f) => f.toLowerCase().includes(q))
+      [t.title, t.artist, t.album, langLabel(t.language)].some((f) => norm(f).includes(needle))
     );
     const seen = new Set<string>();
     return [...remoteHits, ...local]
       .filter((t) => (seen.has(t.key) ? false : (seen.add(t.key), true)))
-      .slice(0, 18);
+      .slice(0, 40);
   }, [query, catalog, remoteHits]);
 
   return (
@@ -1149,7 +1210,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
           query={query}
           setQuery={setQuery}
           results={results}
-          searching={remoteHits.length === 0 && query.trim().length > 1}
+          searching={searchLoading}
           onClose={() => setSearchOpen(false)}
           onPlay={(track) => {
             const keys = results.map((t) => t.key);
@@ -1301,9 +1362,9 @@ function SearchOverlay({
         <div className="mt-4 flex items-center gap-3">
           <p className="label text-[9px]">
             {searching
-              ? "searching the muzii edge…"
+              ? "searching Muzii + global catalogue…"
               : query.trim()
-                ? `${results.length} results · edge + local`
+                ? `${results.length} results · edge + global + local`
                 : "across every upload"}
           </p>
           <span className="h-px flex-1 bg-line" />
