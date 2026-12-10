@@ -1,0 +1,112 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Typecheck & build
+    runs-on: ubuntu-latest
+    env:
+      # the app is fully dynamic — the build only needs a well-formed URL
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/app_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx next typegen
+      - run: npm exec tsc -- --noEmit
+      - run: npm run build
+
+  # The deploy jobs only run when their credentials exist, so a fresh clone is
+  # green even before any secrets are configured.
+  credentials:
+    name: Deploy credentials
+    runs-on: ubuntu-latest
+    outputs:
+      cloudflare: ${{ steps.check.outputs.cloudflare }}
+    steps:
+      - id: check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "cloudflare=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare credentials found — deploying."
+          else
+            echo "cloudflare=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set yet — web deploy skipped. Add them under Settings → Secrets and variables → Actions to go live."
+          fi
+
+  # ── Cloudflare (the same edge family that backs the Muzii API) ──────────
+  cloudflare:
+    name: Cloudflare Workers
+    needs: [checks, credentials]
+    if: needs.credentials.outputs.cloudflare == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build with OpenNext
+        run: npx @opennextjs/cloudflare@latest build
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # inlined into the client bundle at build time — repository variables
+          # override these defaults
+          NEXT_PUBLIC_RELEASES_URL: ${{ vars.NEXT_PUBLIC_RELEASES_URL || 'https://github.com/LEOTG70/auralx/releases/latest' }}
+          MUZII_API_BASE: ${{ vars.MUZII_API_BASE || 'https://muzii.mn-bots.workers.dev' }}
+
+      - name: Publish database secret to the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: printf '%s' "$DATABASE_URL" | npx wrangler secret put DATABASE_URL
+
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+
+  # ── Vercel fallback (set ENABLE_VERCEL=true to use it) ──────────────────
+  vercel:
+    name: Vercel (optional)
+    if: ${{ vars.ENABLE_VERCEL == 'true' }}
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Deploy to Vercel
+        run: npx vercel@latest deploy --prod --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          NEXT_PUBLIC_RELEASES_URL: ${{ vars.NEXT_PUBLIC_RELEASES_URL || 'https://github.com/LEOTG70/auralx/releases/latest' }}
+          MUZII_API_BASE: ${{ vars.MUZII_API_BASE || 'https://muzii.mn-bots.workers.dev' }}

@@ -1,0 +1,24 @@
+{
+  "name": "AuralX",
+  "short_name": "AuralX",
+  "description": "Ad-free music with background play, a sleep timer and Jam rooms.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0c11",
+  "theme_color": "#0b0c11",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Liked Songs", "url": "/#liked" },
+    { "name": "Install AuralX", "url": "/#install" }
+  ]
+}

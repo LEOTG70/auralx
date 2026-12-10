@@ -1,0 +1,18 @@
+{
+  // AuralX web app on the Cloudflare Workers runtime (OpenNext).
+  // Built by .github/workflows/deploy.yml → `npx @opennextjs/cloudflare build`.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "auralx",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": { "enabled": true },
+  "vars": {
+    "MUZII_API_BASE": "https://muzii.mn-bots.workers.dev",
+    "NEXT_PUBLIC_RELEASES_URL": "https://github.com/LEOTG70/auralx/releases/latest"
+  }
+}
