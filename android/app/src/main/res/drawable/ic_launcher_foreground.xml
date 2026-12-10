@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The AuralX mark: two crossing sine waves. Same paths as the web SVG icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+
+    <path
+        android:pathData="M22,84 C38,22 54,22 64,64 C74,106 90,106 106,44"
+        android:strokeColor="@color/auralx_mint"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <path
+        android:pathData="M22,60 C38,92 54,92 64,64 C74,36 90,36 106,84"
+        android:strokeColor="@color/auralx_violet"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:alpha="0.55" />
+</vector>
