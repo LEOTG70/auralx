@@ -48,8 +48,27 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   const [catalog, setCatalog] = useState<Track[]>(tracks);
   const [catalogSource, setCatalogSource] = useState<"worker" | "local">(source);
   const [refreshing, setRefreshing] = useState(false);
+  // tracks that arrive from search, playlists or a Jam room and are not in the
+  // catalogue — they must still be playable, queueable and resolvable
+  const [extra, setExtra] = useState<Track[]>([]);
 
-  const byKey = useMemo(() => new Map(catalog.map((t) => [t.key, t])), [catalog]);
+  const byKey = useMemo(() => {
+    const map = new Map<string, Track>();
+    catalog.forEach((t) => map.set(t.key, t));
+    extra.forEach((t) => {
+      if (!map.has(t.key)) map.set(t.key, t);
+    });
+    return map;
+  }, [catalog, extra]);
+
+  const registerTracks = useCallback((list: Track[]) => {
+    if (!list.length) return;
+    setExtra((prev) => {
+      const known = new Set(prev.map((t) => t.key));
+      const incoming = list.filter((t) => t.key && !known.has(t.key));
+      return incoming.length ? [...prev, ...incoming].slice(-300) : prev;
+    });
+  }, []);
   const queueBase = useMemo(() => {
     const seen = new Set<string>();
     return catalog
@@ -412,7 +431,10 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
       // unlock WebAudio + the media element inside the tap itself
       void engine?.resume();
       void audioRef.current?.play().catch(() => {});
-      const nextQueue = keys && keys.length ? keys : queue.length ? queue : queueBase;
+      const base = keys && keys.length ? keys : queue.length ? queue : queueBase;
+      // a track from search or a Jam room joins its own queue, never vanishes from it
+      const nextQueue = base.includes(track.key) ? base : [track.key, ...base];
+      registerTracks([track]);
       setQueue(nextQueue);
       setCurrentKey(track.key);
       setElapsed(0);
@@ -423,7 +445,7 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
         [{ key: track.key, at: Date.now() }, ...prev.filter((r) => r.key !== track.key)].slice(0, 24)
       );
     },
-    [queue, queueBase, markPlayed, engine]
+    [queue, queueBase, markPlayed, engine, registerTracks]
   );
 
   const pickNextKey = useCallback(
@@ -434,7 +456,8 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
         .map((k, i) => ({ k, i }))
         .filter(({ k }) => {
           const t = byKey.get(k);
-          return t ? !playedRef.current.has(t.groupId) : true;
+          // unresolvable keys are skipped, they must never stall the queue
+          return t ? !playedRef.current.has(t.groupId) : false;
         });
 
       if (candidates.length === 0) {
@@ -707,7 +730,11 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
     const id = setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(q)}`)
         .then((r) => r.json())
-        .then((d) => setRemoteHits(Array.isArray(d.results) ? (d.results as Track[]) : []))
+        .then((d) => {
+          const list = Array.isArray(d.results) ? (d.results as Track[]) : [];
+          setRemoteHits(list);
+          registerTracks(list);
+        })
         .catch(() => setRemoteHits([]));
     }, 280);
     return () => clearTimeout(id);
@@ -917,6 +944,11 @@ export default function App({ tracks, source, playlists, edge, radio, heroImage 
   useEffect(() => {
     void refreshCatalog();
   }, [refreshCatalog]);
+
+  // playlist and radio tracks come from the worker with their own ids
+  useEffect(() => {
+    registerTracks([...playlists.flatMap((p) => p.tracks), ...radio]);
+  }, [playlists, radio, registerTracks]);
 
   /* ── derived lists ────────────────────────────────────────────────── */
   const results = useMemo(() => {
