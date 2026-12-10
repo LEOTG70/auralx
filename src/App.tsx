@@ -720,7 +720,7 @@ export default function App() {
           registerTracks(hits);
         })
         .catch(() => setRemoteHits([]));
-    }, 280);
+    }, 200);
     return () => clearTimeout(id);
   }, [query, registerTracks]);
 
@@ -917,7 +917,7 @@ export default function App() {
     const seen = new Set<string>();
     return [...remoteHits, ...local]
       .filter((t) => (seen.has(t.key) ? false : (seen.add(t.key), true)))
-      .slice(0, 18);
+      .slice(0, 50);
   }, [query, catalog, remoteHits]);
 
   return (

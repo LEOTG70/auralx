@@ -100,7 +100,7 @@ async function jioSaavnGet(call, params = {}) {
   return await res.json();
 }
 
-// In-memory cache for fast responses
+// In-memory cache for fast catalog responses
 let cachedCatalog = null;
 let catalogCacheTime = 0;
 
@@ -146,6 +146,102 @@ async function getTrendingCatalog() {
   }
 
   return cachedCatalog || [];
+}
+
+/**
+ * Multi-layer search:
+ * 1. Direct song search (40 items)
+ * 2. Autocomplete suggestions & top query
+ * 3. Album track resolution (for movie / album searches like "Animal", "Pushpa", "Aashiqui 2")
+ * 4. Artist top songs resolution (for artist searches)
+ */
+async function searchSongs(q) {
+  const cleanQ = q.trim();
+  if (!cleanQ) return [];
+
+  const [songRes, autoRes, albumRes] = await Promise.allSettled([
+    jioSaavnGet("search.getResults", { q: cleanQ, n: 40, p: 1 }),
+    jioSaavnGet("autocomplete.get", { query: cleanQ }),
+    jioSaavnGet("search.getAlbumResults", { q: cleanQ, n: 2 }),
+  ]);
+
+  const rawSongs =
+    songRes.status === "fulfilled" && Array.isArray(songRes.value?.results)
+      ? songRes.value.results
+      : [];
+  const auto = autoRes.status === "fulfilled" ? autoRes.value : {};
+  const albumData =
+    albumRes.status === "fulfilled" && Array.isArray(albumRes.value?.results)
+      ? albumRes.value.results
+      : [];
+
+  const seen = new Set(rawSongs.map((s) => s.id));
+  const pool = [...rawSongs];
+
+  // 1. If album found, include album tracks
+  const topAlbum = albumData[0] || auto?.albums?.data?.[0];
+  if (topAlbum?.id) {
+    try {
+      const albumObj = await jioSaavnGet("content.getAlbumDetails", { albumid: topAlbum.id });
+      for (const s of albumObj.list || []) {
+        if (s?.id && !seen.has(s.id)) {
+          seen.add(s.id);
+          pool.push(s);
+        }
+      }
+    } catch {}
+  }
+
+  // 2. If artist found, include their top songs
+  const artistObj =
+    (auto?.topquery?.data || []).find((t) => t.type === "artist") || (auto?.artists?.data || [])[0];
+  if (artistObj?.id) {
+    try {
+      const artistObjDetails = await jioSaavnGet("artist.getArtistPageDetails", {
+        artistId: artistObj.id,
+        n_song: 20,
+      });
+      for (const s of artistObjDetails.topSongs || []) {
+        if (s?.id && !seen.has(s.id)) {
+          seen.add(s.id);
+          pool.push(s);
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Autocomplete specific song IDs
+  const autoSongIds = (auto?.songs?.data || []).map((s) => s.id).filter((id) => !seen.has(id));
+  if (autoSongIds.length > 0) {
+    try {
+      const pids = autoSongIds.slice(0, 6).join(",");
+      const details = await jioSaavnGet("song.getDetails", { pids });
+      const songsList = details.songs || Object.values(details).filter((v) => v?.id);
+      for (const s of songsList) {
+        if (s?.id && !seen.has(s.id)) {
+          seen.add(s.id);
+          pool.push(s);
+        }
+      }
+    } catch {}
+  }
+
+  // Format and deduplicate
+  const formatted = [];
+  const trackKeys = new Set();
+  for (const raw of pool) {
+    const track = formatSong(raw);
+    if (!track) continue;
+    const norm = (track.title + " " + track.artist.split(",")[0])
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+    if (!trackKeys.has(norm)) {
+      trackKeys.add(norm);
+      formatted.push(track);
+    }
+  }
+
+  return formatted.slice(0, 50);
 }
 
 async function resolveTrackStream(pid) {
@@ -203,15 +299,14 @@ export default {
       }
     }
 
-    // Search endpoint
+    // Comprehensive Search endpoint
     if (url.pathname === "/api/search") {
       const q = (url.searchParams.get("q") || "").trim();
       if (!q) {
         return Response.json([], { headers: CORS_HEADERS });
       }
       try {
-        const data = await jioSaavnGet("search.getResults", { q, n: 24, p: 1 });
-        const songs = (data.results || []).map(formatSong).filter(Boolean);
+        const songs = await searchSongs(q);
         return Response.json(songs, { headers: CORS_HEADERS });
       } catch (err) {
         console.error("search error:", err);
@@ -300,7 +395,7 @@ export default {
         });
       }
 
-      // If the client sent a Range header, proxy with 206 Partial Content
+      // If client sent Range, proxy with 206 Partial Content
       const range = request.headers.get("Range");
       if (range) {
         try {
@@ -317,9 +412,7 @@ export default {
             status: upstream.status,
             headers,
           });
-        } catch (e) {
-          // Fall back to 302 redirect
-        }
+        } catch (e) {}
       }
 
       // 302 Redirect to direct CDN URL
@@ -398,7 +491,7 @@ export default {
       return Response.json(room, { headers: CORS_HEADERS });
     }
 
-    // Static Assets Fallback (Single Page Application routing)
+    // Static Assets Fallback
     let response = await env.ASSETS.fetch(request);
     if (response.status === 404 && request.method === "GET" && !url.pathname.includes(".")) {
       response = await env.ASSETS.fetch(new URL("/", request.url));
